@@ -258,7 +258,14 @@
   .delbtn{border:none;background:transparent;color:#c9bab0;font-size:15px;line-height:1;padding:4px 6px;border-radius:5px;width:100%}
   .delbtn:hover{background:#fbe7e7;color:#c0392b}
 
-  .addrow{margin-top:10px;display:flex;gap:8px;align-items:center}
+  .addrow{margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .rosternote{
+    margin:8px 2px 0;font-size:12.5px;color:var(--ink-soft);line-height:1.6;
+  }
+  .rosternote b{color:var(--ink);font-weight:600}
+  .rosternote.own{color:var(--band-ink)}
+  .rosternote.own b{color:var(--band-ink)}
+  #rosterRevert[hidden]{display:none}
 
   /* day picker */
   .picker{
@@ -290,7 +297,7 @@
   @media print{
     body{background:#fff;font-size:11px}
     .app{max-width:none;padding:0}
-    .bar,.toolbar,.addrow,.hint,.toast,.picker,.colmg,.no-print{display:none !important}
+    .bar,.toolbar,.addrow,.hint,.toast,.picker,.colmg,.rosternote,.no-print{display:none !important}
     .sheet-wrap{overflow:visible}
     .sheet{border:none;border-radius:0;box-shadow:none;padding:0;min-width:0;width:100%}
     .sheet-head{padding-bottom:6px;margin-bottom:8px}
@@ -433,8 +440,11 @@
     <button class="btn" id="addStudent">+ 신청자 추가</button>
     <button class="btn" id="sortDir">번호 순서: 학년 높은 순</button>
     <button class="btn" id="backupBtn">기록 백업 · 복원</button>
-    <button class="btn ghost" id="resetAll">처음 명단으로 되돌리기</button>
+    <button class="btn ghost" id="rosterRevert" hidden>이 주 명단을 지난 주에서 다시 받기</button>
+    <button class="btn ghost" id="rosterForward">이 주 명단을 이후 주차에도 적용</button>
   </div>
+
+  <p class="rosternote" id="rosterNote"></p>
 
   <div class="modal no-print" id="backupModal" hidden>
     <div class="mbox">
@@ -479,6 +489,7 @@
     <b>아이패드 · 휴대폰</b> 한 번 눌러 선택, 같은 칸을 한 번 더 누르면 편집 · 「여러 칸 선택」을 켜면 칸을 하나씩 눌러 담을 수 있어요 · 표는 좌우로 밀어서 보고, 번호와 학생명은 그대로 붙어 있습니다<br>
     <b>특이사항</b> 주마다 따로 적힙니다. 다음 주로 넘어가면 빈 칸에서 시작하고, 지난 주에 적은 내용은 그 주에 그대로 남아 있습니다<br>
     <b>저장</b> 고치는 즉시 서버에 자동 저장되고, PC·아이패드·휴대폰 어디서 열어도 같은 기록이 보입니다 · 상단 <b>기록된 주</b> 목록에서 예전 주로 바로 이동 · 「기록 백업 · 복원」으로 파일로 받아두면 더 안전합니다<br>
+    <b>명단</b> 명단은 주마다 따로 남습니다. 어떤 주에서 사람을 더하거나 빼면 <b>그 주와 그 뒤의 주</b>에만 반영되고, 지난 주의 명단과 출결은 그대로 있습니다 · 손대지 않은 주는 가장 가까운 지난 주의 명단을 그대로 이어받습니다 · 지난 주에 뒤늦게 사람을 더했다면 「이 주 명단을 이후 주차에도 적용」을 누르세요<br>
     <b>신청요일</b> 요일 칸을 클릭하면 <b>보고 있는 주의 요일만</b> 바뀝니다 · 칸 오른쪽 위 점은 그 주만 다르다는 표시 · 「기본 요일로 저장」을 누르면 앞으로의 주에 그대로 적용됩니다 · 신청한 요일은 흰 칸, 아닌 요일은 회색 칸
   </p>
 </div>
@@ -521,9 +532,44 @@
       weekDays: {},     // "2026-09-07|s3" -> ["월","수"]  (그 주만 다른 신청요일)
       notes: {},        // "2026-09-07|s3" -> "특이사항"   (주차마다 따로 남는 기록)
       styles: {},       // cellKey -> {c,b,f}
+      rosters: {},      // "2026-09-07" -> [학생,…]  그 주부터 적용되는 명단
       notesPerWeek: true,
+      rosterPerWeek: true,
       seq: 0
     };
+  }
+
+  /* ---------- 주차별 명단 ----------
+     명단은 주마다 따로 남는다. 어떤 주에서 사람을 더하거나 빼면
+     그 주와 '그 뒤의 주'에만 반영되고, 지난 주의 명단은 그대로 있다.
+     그 주에 따로 손댄 적이 없으면 가장 가까운 지난 주의 명단을 그대로 쓴다. */
+
+  function rosterKeyFor(iso){
+    var keys = Object.keys(state.rosters || {}).filter(function(k){ return k <= iso; });
+    if(!keys.length) return null;
+    keys.sort();
+    return keys[keys.length - 1];
+  }
+  // 그 주에 보이는 명단 (손댄 적 없으면 이월받은 명단)
+  function rosterFor(iso){
+    var k = rosterKeyFor(iso);
+    return (k && state.rosters[k]) ? state.rosters[k] : (state.students || []);
+  }
+  function roster(){ return rosterFor(state.weekStart); }
+  // 이 주의 명단을 고치기 직전에 부른다. 이월받아 쓰던 주라면 이 주만의 명단을 새로 뜬다.
+  function ownRoster(){
+    if(!state.rosters) state.rosters = {};
+    if(!state.rosters[state.weekStart]){
+      state.rosters[state.weekStart] = JSON.parse(JSON.stringify(rosterFor(state.weekStart)));
+    }
+    return state.rosters[state.weekStart];
+  }
+  function hasOwnRoster(iso){
+    return !!(state.rosters && state.rosters[iso || state.weekStart]);
+  }
+  function findInRoster(list, sid){
+    for(var i=0;i<list.length;i++) if(list[i].id === sid) return list[i];
+    return null;
   }
 
   var state = freshState();
@@ -580,16 +626,19 @@
   /* --- 화면의 상태를 주차별 문서로 쪼개고 다시 합치는 부분 ---
      한 주를 고치면 그 주 문서만 바뀐다. 다른 주는 손대지 않는다. */
 
+  /* 문서는 '주' 단위로 하나씩 둔다. 문서 이름은 그 주의 월요일 날짜다. */
   function weekIsos(){
     var set = {};
+    function mark(iso){ if(/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) set[mondayOf(iso)] = true; }
     Object.keys(state.attendance || {}).forEach(function(k){
-      if(state.attendance[k]) set[k.split("|")[1]] = true;
+      if(state.attendance[k]) mark(k.split("|")[1]);
     });
-    Object.keys(state.notes || {}).forEach(function(k){ set[k.split("|")[0]] = true; });
-    Object.keys(state.weekDays || {}).forEach(function(k){ set[k.split("|")[0]] = true; });
+    Object.keys(state.notes || {}).forEach(function(k){ mark(k.split("|")[0]); });
+    Object.keys(state.weekDays || {}).forEach(function(k){ mark(k.split("|")[0]); });
+    Object.keys(state.rosters || {}).forEach(function(iso){ mark(iso); });
     Object.keys(state.styles || {}).forEach(function(k){
       var p = k.split("|");
-      if(p.length === 2) set[p[1]] = true;
+      if(p.length === 2) mark(p[1]);
     });
     delete set["undefined"]; delete set[""];
     return Object.keys(set);
@@ -617,11 +666,11 @@
     var att = {}, nts = {}, dys = {}, sty = {};
     Object.keys(state.attendance || {}).forEach(function(k){
       var p = k.split("|");
-      if(p[1] === iso && state.attendance[k]) att[p[0]] = state.attendance[k];
+      if(p.length === 2 && state.attendance[k] && mondayOf(p[1]) === iso) att[k] = state.attendance[k];
     });
     Object.keys(state.notes || {}).forEach(function(k){
       var p = k.split("|");
-      if(p[0] === iso) nts[p[1]] = state.notes[k];
+      if(p[0] === iso && state.notes[k]) nts[p[1]] = state.notes[k];
     });
     Object.keys(state.weekDays || {}).forEach(function(k){
       var p = k.split("|");
@@ -629,13 +678,26 @@
     });
     Object.keys(state.styles || {}).forEach(function(k){
       var p = k.split("|");
-      if(p.length === 2 && p[1] === iso) sty[k] = state.styles[k];
+      if(p.length === 2 && mondayOf(p[1]) === iso) sty[k] = state.styles[k];
     });
-    return {attendance:att, notes:nts, days:dys, styles:sty};
+    var out = {attendance:att, notes:nts, days:dys, styles:sty, weekStart:iso};
+    if(state.rosters && state.rosters[iso]){
+      out.students = JSON.parse(JSON.stringify(state.rosters[iso]));
+    }
+    // 플래너처럼 다른 화면에서 이 주를 읽을 때 쓰라고, 그 주의 이름·신청요일을 함께 남긴다
+    var look = {}, seen = false;
+    rosterFor(iso).forEach(function(s){
+      var ov = state.weekDays && state.weekDays[iso+"|"+s.id];
+      look[s.id] = {n: s.name || "", d: (ov ? ov : (s.days || [])).slice()};
+      seen = true;
+    });
+    if(seen) out.lookup = look;
+    return out;
   }
   function weekIsEmpty(w){
     return !Object.keys(w.attendance).length && !Object.keys(w.notes).length
-        && !Object.keys(w.days).length && !Object.keys(w.styles).length;
+        && !Object.keys(w.days).length && !Object.keys(w.styles).length
+        && !w.students;
   }
 
   function stateFromDocs(meta, weeks){
@@ -653,10 +715,15 @@
     }
     Object.keys(weeks || {}).forEach(function(iso){
       var w = weeks[iso] || {};
-      Object.keys(w.attendance || {}).forEach(function(sid){ s.attendance[sid+"|"+iso] = w.attendance[sid]; });
-      Object.keys(w.notes || {}).forEach(function(sid){ s.notes[iso+"|"+sid] = w.notes[sid]; });
-      Object.keys(w.days || {}).forEach(function(sid){ s.weekDays[iso+"|"+sid] = w.days[sid]; });
+      var mon = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? mondayOf(iso) : iso;
+      Object.keys(w.attendance || {}).forEach(function(k){
+        // 새 방식은 "학생|날짜", 예전 방식은 "학생" 하나뿐이고 날짜가 문서 이름이었다
+        s.attendance[k.indexOf("|") !== -1 ? k : (k+"|"+iso)] = w.attendance[k];
+      });
+      Object.keys(w.notes || {}).forEach(function(sid){ s.notes[mon+"|"+sid] = w.notes[sid]; });
+      Object.keys(w.days || {}).forEach(function(sid){ s.weekDays[mon+"|"+sid] = w.days[sid]; });
       Object.keys(w.styles || {}).forEach(function(k){ s.styles[k] = w.styles[k]; });
+      if(Array.isArray(w.students)) s.rosters[mon] = JSON.parse(JSON.stringify(w.students));
     });
     return s;
   }
@@ -743,15 +810,19 @@
   // 번호는 늘 학년 → 이름 순으로 다시 매겨진다
   function sortStudents(){
     var dir = (state.sortAsc ? 1 : -1);
-    state.students.sort(function(a,b){
+    function cmp(a,b){
       var ga = parseInt(a.grade,10); if(isNaN(ga)) ga = 0;
       var gb = parseInt(b.grade,10); if(isNaN(gb)) gb = 0;
       if(ga !== gb) return (ga - gb) * dir;
       return String(a.name||"").localeCompare(String(b.name||""), "ko") * dir;
-    });
+    }
+    // 보고 있는 주의 명단만 다시 줄 세운다 (번호 순서는 모든 주에 같은 기준으로 매겨진다)
+    (state.students || []).sort(cmp);
+    Object.keys(state.rosters || {}).forEach(function(iso){ state.rosters[iso].sort(cmp); });
   }
   function indexOfStudent(sid){
-    for(var i=0;i<state.students.length;i++) if(state.students[i].id === sid) return i;
+    var list = roster();
+    for(var i=0;i<list.length;i++) if(list[i].id === sid) return i;
     return -1;
   }
   function wdKey(sid){ return state.weekStart+"|"+sid; }
@@ -774,7 +845,7 @@
     var isos = weekIsos();                       // 자료가 실제로 있는 주만
     if(!isos.length) isos = [state.weekStart || TERM_START];
     if(!state.notes) state.notes = {};
-    state.students.forEach(function(s){
+    (state.students || []).forEach(function(s){
       var base = (s.note || "").trim();
       if(base){
         isos.forEach(function(iso){
@@ -791,6 +862,7 @@
   }
   function setWeekDays(sid, arr){
     if(!state.weekDays) state.weekDays = {};
+    if(!state.rosters) state.rosters = {};
     state.weekDays[wdKey(sid)] = arr;
   }
   function styleOf(k){ return state.styles[k] || null; }
@@ -823,6 +895,7 @@
       var iso = k.split("|")[0];
       if(iso) set[iso] = true;
     });
+    Object.keys(state.rosters || {}).forEach(function(iso){ if(iso) set[iso] = true; });
     set[state.weekStart] = true;
     return Object.keys(set).sort().reverse();
   }
@@ -870,7 +943,7 @@
     html += "</tr></thead><tbody>";
 
     // student rows
-    state.students.forEach(function(s, idx){
+    roster().forEach(function(s, idx){
       var r = idx+1;
       html += '<tr class="stu" data-sid="'+s.id+'">';
       html += '<td class="stickA"><div class="cell">'+(idx+1)+"</div></td>";
@@ -923,7 +996,7 @@
     html += '<tr class="rate"><td colspan="6" class="lab">참석률 (신청자 대비)</td>';
     for(var m=0;m<5;m++){
       var isoM = toISO(dates[m]), exp = 0, got = 0;
-      state.students.forEach(function(s){
+      roster().forEach(function(s){
         if(daysFor(s).indexOf(DAYS[m]) === -1) return;
         exp++;
         var v = state.attendance[attKey(s.id, isoM)] || "";
@@ -942,6 +1015,26 @@
     paintSelection();
     positionPicker();
     paintWeekJump();
+    paintRosterNote();
+  }
+
+  // 이 주의 명단이 이월받은 것인지, 이 주에서 따로 고친 것인지 알려준다
+  function paintRosterNote(){
+    var el = document.getElementById("rosterNote");
+    if(!el) return;
+    var from = rosterKeyFor(state.weekStart);
+    if(hasOwnRoster()){
+      el.innerHTML = '이 주의 명단은 <b>이 주에서 따로 정한 것</b>입니다 · 지난 주 명단은 그대로 남아 있어요';
+      el.className = "rosternote own";
+    } else if(from){
+      el.innerHTML = '이 주의 명단은 <b>'+esc(labelForWeek(from))+'</b> 에서 이어받았습니다';
+      el.className = "rosternote";
+    } else {
+      el.innerHTML = '이 주의 명단은 <b>기본 명단</b>을 쓰고 있습니다';
+      el.className = "rosternote";
+    }
+    var rb = document.getElementById("rosterRevert");
+    if(rb) rb.hidden = !hasOwnRoster();
   }
 
   function styleAttr(k){
@@ -1027,7 +1120,8 @@
       return;
     }
     if(td.dataset.sid && td.dataset.field){
-      var s = state.students.filter(function(x){ return x.id === td.dataset.sid; })[0];
+      // 이름·학년·학교·담임을 고치면 이 주와 그 뒤의 주에만 반영된다
+      var s = findInRoster(ownRoster(), td.dataset.sid);
       if(s) s[td.dataset.field] = val;
       return;
     }
@@ -1060,7 +1154,7 @@
   }
   function drawPicker(){
     if(!pickerEl || !pickerFor) return;
-    var s = state.students.filter(function(x){ return x.id === pickerFor; })[0];
+    var s = findInRoster(roster(), pickerFor);
     if(!s){ closePicker(); return; }
     var eff = daysFor(s);
     var wk = hasWeekOverride(pickerFor);
@@ -1364,7 +1458,7 @@
     if(!pickerEl) return;
     var d = e.target.closest("[data-day]");
     if(d && pickerFor){
-      var s = state.students.filter(function(x){ return x.id === pickerFor; })[0];
+      var s = findInRoster(roster(), pickerFor);
       if(s){
         var day = d.getAttribute("data-day");
         var next = daysFor(s).slice();
@@ -1377,12 +1471,13 @@
       return;
     }
     if(e.target.closest("[data-basis]") && pickerFor){
-      var s2 = state.students.filter(function(x){ return x.id === pickerFor; })[0];
+      var cur = findInRoster(roster(), pickerFor);
+      var s2 = cur ? findInRoster(ownRoster(), pickerFor) : null;
       if(s2){
-        s2.days = daysFor(s2).slice();
+        s2.days = (state.weekDays && state.weekDays[wdKey(s2.id)] ? state.weekDays[wdKey(s2.id)] : (cur.days || [])).slice();
         delete state.weekDays[wdKey(s2.id)];
         save(); render(); drawPicker();
-        toast("기본 신청요일로 저장했어요. 따로 바꾸지 않은 주에 모두 적용됩니다");
+        toast("기본 신청요일로 저장했어요. 이 주와 그 뒤의 주에 적용됩니다");
       }
       return;
     }
@@ -1411,32 +1506,43 @@
   docTitle.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); docTitle.blur(); } });
 
   /* ---------- students ---------- */
+  /* 명단에서 빼기 : 보고 있는 주와 그 뒤의 주에서만 빠진다.
+     지난 주의 명단과 그 주에 적어둔 출결은 그대로 남는다. */
   function removeStudent(sid){
+    var hadOwn = hasOwnRoster();
+    var list = ownRoster();
     var idx = -1;
-    state.students.forEach(function(s,i){ if(s.id === sid) idx = i; });
-    if(idx === -1) return;
-    var removed = state.students[idx];
+    list.forEach(function(s,i){ if(s.id === sid) idx = i; });
+    if(idx === -1){ if(!hadOwn) delete state.rosters[state.weekStart]; return; }
+    var removed = list[idx];
+
+    // 이번 주에 적힌 이 학생의 기록만 지운다
+    var thisWeek = weekDates().map(toISO);
     var att = {};
-    Object.keys(state.attendance).forEach(function(k){
-      if(k.indexOf(sid+"|") === 0){ att[k] = state.attendance[k]; delete state.attendance[k]; }
+    thisWeek.forEach(function(d){
+      var k = sid+"|"+d;
+      if(state.attendance[k]){ att[k] = state.attendance[k]; delete state.attendance[k]; }
     });
-    var nts = {};
-    Object.keys(state.notes || {}).forEach(function(k){
-      if(k.split("|")[1] === sid){ nts[k] = state.notes[k]; delete state.notes[k]; }
-    });
-    var wds = {};
-    Object.keys(state.weekDays || {}).forEach(function(k){
-      if(k.indexOf("|"+sid) === k.length - sid.length - 1){ wds[k] = state.weekDays[k]; delete state.weekDays[k]; }
-    });
-    undoBuf = {idx:idx, student:removed, att:att, wds:wds, nts:nts};
-    state.students.splice(idx,1);
+    var nts = {}, nk = state.weekStart+"|"+sid;
+    if(state.notes && state.notes[nk]){ nts[nk] = state.notes[nk]; delete state.notes[nk]; }
+    var wds = {}, wk = state.weekStart+"|"+sid;
+    if(state.weekDays && state.weekDays[wk]){ wds[wk] = state.weekDays[wk]; delete state.weekDays[wk]; }
+
+    undoBuf = {iso:state.weekStart, hadOwn:hadOwn, idx:idx, student:removed, att:att, wds:wds, nts:nts};
+    list.splice(idx,1);
     selected.clear(); anchor = null; closePicker();
     save(); render();
-    toast((removed.name || "신청자")+" 님을 명단에서 뺐어요", "되돌리기", function(){
-      state.students.splice(undoBuf.idx, 0, undoBuf.student);
-      Object.keys(undoBuf.att).forEach(function(k){ state.attendance[k] = undoBuf.att[k]; });
-      Object.keys(undoBuf.wds).forEach(function(k){ state.weekDays[k] = undoBuf.wds[k]; });
-      Object.keys(undoBuf.nts || {}).forEach(function(k){ state.notes[k] = undoBuf.nts[k]; });
+    toast((removed.name || "신청자")+" 님을 이 주 명단에서 뺐어요 · 지난 주 기록은 그대로입니다", "되돌리기", function(){
+      var u = undoBuf; if(!u) return;
+      if(u.hadOwn){
+        if(!state.rosters[u.iso]) state.rosters[u.iso] = [];
+        state.rosters[u.iso].splice(u.idx, 0, u.student);
+      } else {
+        delete state.rosters[u.iso];      // 이 주만의 명단을 뜨기 전으로 되돌린다
+      }
+      Object.keys(u.att).forEach(function(k){ state.attendance[k] = u.att[k]; });
+      Object.keys(u.wds).forEach(function(k){ state.weekDays[k] = u.wds[k]; });
+      Object.keys(u.nts || {}).forEach(function(k){ state.notes[k] = u.nts[k]; });
       undoBuf = null; save(); render();
     });
   }
@@ -1444,7 +1550,7 @@
   document.getElementById("addStudent").onclick = function(){
     state.seq++;
     var nid = "s"+state.seq+"_"+Date.now().toString(36);
-    state.students.push({id:nid, teacher:"", name:"새 신청자", grade:"", school:"", days:[], note:""});
+    ownRoster().push({id:nid, teacher:"", name:"새 신청자", grade:"", school:"", days:[], note:""});
     save(); render();
     var r = indexOfStudent(nid) + 1;   // 정렬 후 실제 자리를 다시 찾는다
     anchor = {r:r, c:1}; selected.clear(); selected.add(r+",1"); paintSelection();
@@ -1461,15 +1567,31 @@
     paintSortBtn(); save(); render();
   };
 
-  document.getElementById("resetAll").onclick = function(){
-    var backup = JSON.parse(JSON.stringify(state));
-    state = freshState();
-    state.sortAsc = backup.sortAsc;
-    state.orient = backup.orient;
+  // 이 주에서 따로 고친 명단을 버리고, 다시 지난 주에서 이어받는다
+  document.getElementById("rosterRevert").onclick = function(){
+    if(!hasOwnRoster()){ toast("이 주는 이미 지난 주 명단을 그대로 쓰고 있어요"); return; }
+    var iso = state.weekStart;
+    var backup = JSON.parse(JSON.stringify(state.rosters[iso]));
+    delete state.rosters[iso];
     selected.clear(); anchor = null; closePicker();
     save(); render();
-    toast("처음 신청자 명단으로 되돌렸어요", "취소", function(){
-      state = backup; save(); render();
+    toast("이 주 명단을 지난 주에서 다시 이어받았어요", "되돌리기", function(){
+      state.rosters[iso] = backup; save(); render();
+    });
+  };
+
+  // 앞으로의 주들이 따로 들고 있던 명단을 버리고, 이 주 명단을 이어받게 한다
+  document.getElementById("rosterForward").onclick = function(){
+    var iso = state.weekStart;
+    var later = Object.keys(state.rosters || {}).filter(function(k){ return k > iso; });
+    if(!later.length){ toast("이 주 뒤의 주들은 이미 이 주 명단을 이어받고 있어요"); return; }
+    var backup = {};
+    later.forEach(function(k){ backup[k] = state.rosters[k]; delete state.rosters[k]; });
+    selected.clear(); anchor = null; closePicker();
+    save(); render();
+    toast(later.length+"개 주가 이 주 명단을 이어받도록 맞췄어요", "되돌리기", function(){
+      Object.keys(backup).forEach(function(k){ state.rosters[k] = backup[k]; });
+      save(); render();
     });
   };
 
@@ -1541,15 +1663,16 @@
 
   function applyNotesFrom(parsed){
     if(!parsed || !Array.isArray(parsed.students)) return 0;
-    var before = JSON.parse(JSON.stringify({students:state.students, notes:state.notes}));
+    var before = JSON.parse(JSON.stringify({notes:state.notes}));
+    var here = roster();
     var n = 0;
     parsed.students.forEach(function(ps){
       var cur = null;
-      state.students.forEach(function(cs){
+      here.forEach(function(cs){
         if(cs.id === ps.id) cur = cs;
       });
       if(!cur){
-        state.students.forEach(function(cs){
+        here.forEach(function(cs){
           if(!cur && cs.name && ps.name && cs.name === ps.name) cur = cs;
         });
       }
@@ -1569,7 +1692,7 @@
     if(n){
       save(); render();
       toast(n+"건의 특이사항을 되살렸어요", "되돌리기", function(){
-        state.students = before.students; state.notes = before.notes;
+        state.notes = before.notes;
         save(); render();
       });
     } else {
@@ -1614,7 +1737,7 @@
     document.getElementById("restoreFile").value = "";
     var weeks = recordedWeeks();
     document.getElementById("archiveInfo").innerHTML =
-      "지금 쌓여 있는 기록 · 신청자 <b>"+state.students.length+"명</b> · 자료가 있는 주 <b>"+weeks.length+"주</b>"
+      "지금 쌓여 있는 기록 · 이 주 신청자 <b>"+roster().length+"명</b> · 자료가 있는 주 <b>"+weeks.length+"주</b>"
       + (weeks.length ? "<br>가장 오래된 주 "+labelForWeek(weeks[weeks.length-1])+" · 가장 최근 주 "+labelForWeek(weeks[0]) : "");
     paintSnaps();
     modal.hidden = false;
@@ -1658,6 +1781,7 @@
     var before = JSON.parse(JSON.stringify(state));
     state = parsed;
     if(!state.weekDays) state.weekDays = {};
+    if(!state.rosters) state.rosters = {};
     if(!state.notes) state.notes = {};
     if(!state.attendance) state.attendance = {};
     if(!state.styles) state.styles = {};
@@ -1696,6 +1820,7 @@
         var before = JSON.parse(JSON.stringify(state));
         state = parsed;
         if(!state.weekDays) state.weekDays = {};
+        if(!state.rosters) state.rosters = {};
         if(!state.notes) state.notes = {};
         if(!state.attendance) state.attendance = {};
         if(!state.styles) state.styles = {};
@@ -1822,7 +1947,7 @@
       } else {
         setBadge("ok", "새 출석부입니다 · 명단을 추가하거나 백업을 불러오세요");
       }
-      if(!state.students.length){
+      if(!roster().length){
         toast("명단이 비어 있어요. 「+ 신청자 추가」로 넣거나, 「기록 백업 · 복원」에서 백업 파일을 불러오세요");
       }
     }).catch(function(err){
@@ -1888,13 +2013,18 @@
    (같은 폴더 README.md 에 순서대로 적어두었습니다.)
    ===================================================================== */
 const firebaseConfig = {
-  apiKey: "AIzaSyDI0u6B8x3qmtmsNxEoNs3k1nvS8K8MhUA",
-  authDomain: "studygroup-roll.firebaseapp.com",
-  projectId: "studygroup-roll",
-  storageBucket: "studygroup-roll.firebasestorage.app",
-  messagingSenderId: "404731549681",
-  appId: "1:404731549681:web:ef91c290c837abb7e1d650"
+  apiKey: "AIzaSyCJzfPGi5v5Xs6IJW3MuZRwbtRSwFbYHbA",
+  authDomain: "sudoplanner.firebaseapp.com",
+  projectId: "sudoplanner",
+  storageBucket: "sudoplanner.firebasestorage.app",
+  messagingSenderId: "1001555144869",
+  appId: "1:1001555144869:web:65b1bf8de78bdae84f9d4c"
 };
+/* 수도플래너와 같은 Firebase 프로젝트를 쓰고, 기록은 아래 한 곳에 모아 둔다.
+   workspaces/sudo/roll/meta        명단·머리글 등 기본값
+   workspaces/sudo/roll/w_<월요일>  그 주의 출결·특이사항·명단
+   workspaces/sudo/roll/s_<날짜>    날짜별 자동 보관본                       */
+const WS = "sudo";
 /* ===================================================================== */
 
 const SDK = "https://www.gstatic.com/firebasejs/10.12.5/";
@@ -1924,11 +2054,10 @@ if(!configured){
     }
 
     let uid = null;
-    const metaRef  = () => fs.doc(db, "users", uid, "data", "meta");
-    const weekRef  = (iso) => fs.doc(db, "users", uid, "weeks", iso);
-    const snapRef  = (id)  => fs.doc(db, "users", uid, "snapshots", id);
-    const weeksCol = () => fs.collection(db, "users", uid, "weeks");
-    const snapsCol = () => fs.collection(db, "users", uid, "snapshots");
+    const rollCol  = () => fs.collection(db, "workspaces", WS, "roll");
+    const metaRef  = () => fs.doc(db, "workspaces", WS, "roll", "meta");
+    const weekRef  = (iso) => fs.doc(db, "workspaces", WS, "roll", "w_" + iso);
+    const snapRef  = (id)  => fs.doc(db, "workspaces", WS, "roll", "s_" + id);
 
     window.SGResolve({
       configured: true,
@@ -1940,21 +2069,23 @@ if(!configured){
       signOut(){ return signOut(auth); },
 
       async loadAll(){
-        const [metaSnap, weekSnaps] = await Promise.all([
-          fs.getDoc(metaRef()),
-          fs.getDocs(weeksCol())
-        ]);
+        const all = await fs.getDocs(rollCol());
+        let meta = null;
         const weeks = {};
-        weekSnaps.forEach((d) => { weeks[d.id] = d.data(); });
-        return { meta: metaSnap.exists() ? metaSnap.data() : null, weeks };
+        all.forEach((d) => {
+          if(d.id === "meta") meta = d.data();
+          else if(d.id.indexOf("w_") === 0) weeks[d.id.slice(2)] = d.data();
+        });
+        return { meta, weeks };
       },
       saveMeta(obj){ return fs.setDoc(metaRef(), Object.assign({}, obj, {savedAt: Date.now()})); },
       saveWeek(iso, obj){ return fs.setDoc(weekRef(iso), Object.assign({}, obj, {savedAt: Date.now()})); },
       deleteWeek(iso){ return fs.deleteDoc(weekRef(iso)); },
 
       async listSnaps(){
-        const s = await fs.getDocs(snapsCol());
-        const ids = []; s.forEach((d) => ids.push(d.id));
+        const s = await fs.getDocs(rollCol());
+        const ids = [];
+        s.forEach((d) => { if(d.id.indexOf("s_") === 0) ids.push(d.id.slice(2)); });
         return ids;
       },
       async getSnap(id){
